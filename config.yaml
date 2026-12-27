@@ -1,0 +1,38 @@
+model: "Qwen3-0.6B"
+
+
+prompt: "Hello, my name is"
+max_new_tokens: 200
+temperature: 0.9
+top_p: 0.95
+top_k: 20
+
+
+enforce_eager: true
+torch_compile: false
+compile_mode: "reduce-overhead"
+compile_dynamic: true
+dtype: "auto"
+context_len: 4096
+
+
+max_num_seqs: 256
+max_num_batched_tokens: 8192
+mix_prefill_decode: true
+
+
+kvcache_block_size: 256
+prefix_backend: "hash"
+gpu_memory_utilization: 0.85
+num_kvcache_blocks: 0
+
+
+tp_size: 1
+pp_size: 1
+dp_size: 1
+pp_layer_counts: null
+device_ids: null
+nccl_port: 29500
+master_addr: "127.0.0.1"
+master_port: 29500
+nccl_ifname: ""
