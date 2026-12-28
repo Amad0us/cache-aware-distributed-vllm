@@ -166,7 +166,7 @@ class Engine:
                 emitted += 1
                 yield self.tokenizer.decode([tid])
 
-    def has_unfinished(self) -> bool:
+    def has_finished(self) -> bool:
         return self._client.has_unfinished()
 
     @staticmethod

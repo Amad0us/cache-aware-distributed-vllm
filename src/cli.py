@@ -59,6 +59,7 @@ def cuda_sync() -> None:
 
 
 def dummy_token_ids(n: int, salt: int = 0) -> list[int]:
+    # 使其在warmup时不匹配前置的kv
     n = max(1, n)
     return [((i * 7919 + 10007 + salt * 97) % 100000) + 100 for i in range(n)]
 
@@ -82,6 +83,7 @@ def warmup_engine(
     for it in range(iters):
         for n in prompt_lens:
             add_request(dummy_token_ids(n, salt=it * 31 + n), sampling_params)
+            # 通过it影响salt的值
         drain()
     sync()
     return time.perf_counter() - t0

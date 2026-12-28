@@ -12,7 +12,7 @@ RTX_4090_VRAM_GB = 24.0
 
 __all__ = [
     "DEFAULT_CACHE_DIR",
-    "ModelSpec",
+    "ModelSpec", # Specification 模型规格
     "QWEN3_REGISTRY",
     "RTX_4090_VRAM_GB",
     "download_model",
@@ -57,6 +57,7 @@ def is_downloaded(spec: ModelSpec, cache_dir: Path | None = None) -> bool:
 def download_model(spec: ModelSpec, cache_dir: Path | None = None) -> Path:
     root = cache_dir or DEFAULT_CACHE_DIR
     root.mkdir(parents=True, exist_ok=True)
+    # 允许创建已经存在的父目录 如果该目录已经存在则继续执行
     target = root / spec.local_name
     if is_downloaded(spec, root):
         print(f"[skip] {spec.local_name} already at {target}")
@@ -65,9 +66,9 @@ def download_model(spec: ModelSpec, cache_dir: Path | None = None) -> Path:
     snapshot_download(
         spec.repo_id,
         local_dir=str(target),
-        token=os.environ.get("HF_TOKEN"),
-        endpoint=os.environ.get("HF_ENDPOINT") or None,
-    )
+        token=os.environ.get("HF_TOKEN"), # 拿到huggingface的访问令牌
+        endpoint=os.environ.get("HF_ENDPOINT") or None, # huggingface模型仓库的服务地址
+    ) # 来自于第三方库from huggingface_hub import snapshot_download
     return target
 
 

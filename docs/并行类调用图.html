@@ -1,0 +1,726 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V4 多卡推理 · 类调用关系图</title>
+<style>
+* { box-sizing:border-box }
+:root {
+  color-scheme:light;
+  --ink:#182b43; --muted:#52667d; --line:#d3deea;
+  --blue:#2453a3; --paper:#fff; --tint:#f2f6fb; --mono:Consolas,"Liberation Mono",monospace;
+}
+body { margin:0; color:var(--ink); background:var(--tint); font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif }
+main { max-width:1360px; margin:auto; padding:20px clamp(10px,3vw,38px) 32px }
+header,.bar,nav,.actions,.selects,.toolbar,.config,.presets,.tabs,.meta { display:flex; flex-wrap:wrap; align-items:center; gap:10px }
+header,.bar,nav,.meta { justify-content:space-between }
+header { margin:0 0 16px }
+h1,h2,p { margin:0 }
+h1 { font-size:clamp(20px,2vw,27px); letter-spacing:.01em; font-weight:700 }
+h1 span { font:600 .72em var(--mono); color:var(--blue); margin-right:14px }
+button,select { appearance:auto; font:inherit; color:inherit; background:var(--paper); border:1px solid var(--line); border-radius:7px; padding:6px 11px; cursor:pointer }
+button:hover,select:hover { border-color:#8ca7c6; color:var(--blue) }
+button[aria-pressed="true"] { background:var(--ink); color:#fff; border-color:var(--ink); font-weight:600 }
+:focus-visible { outline:3px solid #5e9bf8; outline-offset:2px }
+.actions { gap:7px }
+.actions button { font-size:13px; font-weight:500 }
+.actions button:last-child { color:var(--blue); background:#e9f0fc; border-color:#c6d6f0 }
+label { display:inline-flex; align-items:center; gap:6px; font-weight:600; font-size:13px }
+select { padding:5px 7px; font-variant-numeric:tabular-nums }
+.selects { gap:14px }
+.selects label { font:600 14px var(--mono) }
+.selects select { min-width:52px; font-size:15px }
+.panel { border-radius:12px; background:var(--paper); border:1px solid var(--line); overflow:hidden; box-shadow:0 3px 12px #26456906 }
+.bar { padding:14px 18px }
+.presets { gap:4px }
+.presets button { font:14px var(--mono); font-weight:500; border-color:transparent; padding:7px 10px }
+.presets button:hover { background:#e9f0fc; color:var(--blue) }
+nav { padding:0 18px; border-block:1px solid var(--line); background:#f8fafc; min-height:48px }
+.tabs { gap:20px }
+.tabs button { font-weight:500; background:transparent; color:var(--muted); border:0; padding:11px 1px; border-radius:0; border-bottom:3px solid transparent }
+.tabs button[aria-pressed="true"] { font-weight:650; color:var(--blue); background:transparent; border-color:var(--blue) }
+.toolbar { gap:7px; font-size:13px }
+.toolbar button,.toolbar select { min-width:30px; padding:3px 7px; border-radius:5px }
+.toolbar select { font-weight:400 }
+.toolbar label { margin-right:8px }
+[hidden] { display:none!important }
+.meta { padding:12px 18px; font-size:13px; color:var(--muted); border-bottom:1px solid #e4eaf0 }
+.meta strong { color:var(--ink); font-weight:600 }
+#viewport { overflow:auto; overscroll-behavior-x:contain }
+#diagram { display:block; width:100%; margin:auto }
+#diagram g[data-node] { cursor:pointer }
+#diagram g[data-node]:hover rect,#diagram g[data-node]:focus rect,#diagram g.chosen rect { stroke-width:2.5; stroke:var(--blue) }
+#diagram g[data-node]:focus { outline:none }
+#diagram g[data-node]:hover text:first-of-type { fill:var(--blue) }
+#caption { padding:14px 20px; border-top:1px solid var(--line); background:#fbfcfe; line-height:1.8 }
+#caption strong { margin-right:10px; color:var(--blue) }
+footer { color:var(--muted); margin:14px 3px; font-size:13px; line-height:1.8 }
+a { color:var(--blue); text-underline-offset:3px }
+#detail { position:fixed; inset:auto 20px 20px auto; width:min(440px,calc(100vw - 40px)); background:white; padding:20px; border:1px solid #b6c9df; border-radius:12px; box-shadow:0 10px 60px #0e305528; max-height:70vh; overflow:auto; overflow-wrap:anywhere }
+#detail h2 { font:600 16px/1.5 var(--mono); margin-right:36px }
+#detail p { margin:10px 0 14px; line-height:1.8 }
+#detail button { position:absolute; right:12px; top:12px; font-size:18px; padding:0 9px }
+#refs { display:grid; gap:6px; font:13px/1.5 var(--mono) }
+#refs a { width:fit-content }
+@media(max-width:930px) {
+  main { padding-top:12px }
+  .bar,nav,.meta { padding:10px 12px }
+  .presets button { padding:6px 7px }
+  .tabs { gap:14px }
+  .tabs button { padding:6px 0 }
+  .meta { gap:4px }
+}
+@media print {
+  @page { size:landscape; margin:5mm }
+  body,main,.panel { background:white; margin:0; padding:0; border:0; box-shadow:none }
+  header,nav,.bar,.meta,footer,#detail,#caption { display:none }
+  #diagram { width:100%!important; max-height:95vh }
+  #viewport { overflow:visible }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1><span>vllm-v4</span>多卡推理 · 类调用关系图</h1>
+    <div class="actions">
+      <button id="svgOut">导出当前 SVG</button>
+      <button id="drawOut">导出可编辑 draw.io</button>
+    </div>
+  </header>
+  <section class="panel" aria-label="并行配置与调用图">
+    <div class="bar">
+      <div class="presets" id="presets" role="group" aria-label="常用组合"></div>
+      <div class="selects">
+        <label>DP<select id="dp" aria-label="DP 请求副本数"></select></label>
+        <label>TP<select id="tp" aria-label="TP 张量并行度"></select></label>
+        <label>PP<select id="pp" aria-label="PP 流水段数"></select></label>
+      </div>
+    </div>
+    <nav aria-label="图的视角">
+      <div class="tabs" id="views"></div>
+      <div class="toolbar">
+        <label id="dScope" hidden>副本<select id="replica"></select></label>
+        <label id="pScope" hidden>PP 段<select id="stage"></select></label>
+        <label id="sScope" hidden>采样<select id="sampling"><option value="greedy">全贪心</option><option value="other">非全贪心</option></select></label>
+        <button id="minus" aria-label="缩小">−</button>
+        <button id="fit">适宽</button>
+        <button id="plus" aria-label="放大">＋</button>
+      </div>
+    </nav>
+    <div class="meta">
+      <strong id="summary" aria-live="polite"></strong>
+      <span>点击节点查看方法和源码位置</span>
+    </div>
+    <div id="viewport"><svg id="diagram" xmlns="http://www.w3.org/2000/svg" role="group"></svg></div>
+    <div id="caption"></div>
+  </section>
+  <footer>
+    按本目录 <a href="../run.py">run.py</a> 的同步推理路径绘制，默认连续分配设备。组合表示拓扑，实际可用的 TP 取决于模型头数和投影维度，PP 还取决于层数。
+    <br>导出的 draw.io 文件包含当前配置的五个视图，节点和连线均可编辑。源码行号对应制图时的工作区。
+  </footer>
+</main>
+<aside id="detail" aria-live="polite" hidden>
+  <button id="close" aria-label="关闭详情">×</button>
+  <h2 id="symbol"></h2><p id="explain"></p><div id="refs"></div>
+</aside>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const esc = str => String(str).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const range = n => Array.from({length:n}, (_,i)=>i);
+const views = ['调用总览','Rank 通信','模型前向','启动与构造','分支对照'];
+const presets = [['单卡',1,1,1],['DP',2,1,1],['TP',1,2,1],['PP',1,1,2],
+                 ['DP+TP',2,2,1],['DP+PP',2,1,2],['TP+PP',1,2,2],['DP+TP+PP',2,2,2]];
+const s = {dp:2,tp:2,pp:2,replica:0,stage:1,sampling:'greedy',view:0};
+const paths = {
+  run:'run.py', torchrun:'run_torchrun.py', cfg:'src/config.py',
+  engine:'src/control/engine.py', client:'src/control/client.py', mp:'src/control/mp_client.py',
+  core:'src/control/core.py', sched:'src/control/scheduler.py', exec:'src/control/executor.py',
+  seq:'src/data/sequence.py', wire:'src/data/batch.py', kv:'src/data/kv.py',
+  blocks:'src/data/block_manager.py', index:'src/data/prefix/__init__.py',
+  worker:'src/compute/worker.py', runner:'src/compute/model_runner.py', batch:'src/compute/batch.py',
+  pool:'src/compute/kv_pool.py', sampler:'src/compute/sampler.py', cg:'src/compute/cuda_graph.py',
+  qwen:'src/compute/models/qwen3.py', loader:'src/compute/models/loader.py',
+  linear:'src/compute/layers/linear.py', vocab:'src/compute/layers/vocab_parallel.py',
+  attn:'src/compute/layers/attention.py', norm:'src/compute/layers/layernorm.py',
+  act:'src/compute/layers/activation.py', rope:'src/compute/layers/rotary.py',
+  group:'src/distributed/parallel_state.py', comm:'src/distributed/communication_op.py',
+  channel:'src/distributed/control_channel.py', utils:'src/distributed/utils.py'
+};
+const colors = {
+  call:['#425a76','#f3f7fb'], core:['#2454a2','#eef4ff'], dp:['#7850ac','#f6f1fe'],
+  tp:['#05756f','#eaf9f6'], pp:['#ad501b','#fff4e9'], back:['#995227','#fff6ed'],
+  ink:['#172c44','#ffffff'], muted:['#516781','#ffffff'], border:['#cedbea','#f9fbfe']
+};
+const ink = k => colors[k][0];
+const mono = 'Consolas, Liberation Mono, Microsoft YaHei, monospace';
+const sans = 'Segoe UI, Microsoft YaHei, sans-serif';
+function config() {
+  const {dp:d,tp:t,pp:p,replica:r,stage:k} = s, w=t*p, a=t*(p-1);
+  return {d,t,p,r,k,w,a,mp:d>1,multi:w>1,client:d>1?'MPClient':'InprocClient',
+    executor:w>1?'MultiprocExecutor':'UniprocExecutor',greedy:s.sampling==='greedy',
+    dims:'DP '+d+'   ×   TP '+t+'   ×   PP '+p, n:d*w};
+}
+// One diagram model feeds the responsive SVG and native draw.io cells.
+function graph(title,subtitle,width=1160,height=710) {
+  const nodes=[], edges=[], decorations=[];
+  function label(x,y,text,c='muted',size=14,weight=500,align='start',code=false) {
+    decorations.push({x,y,text,c,size,weight,align,code});
+  }
+  function frame(x,y,w,h,c='border') { decorations.push({x,y,w,h,c}); }
+  function node(id,x,y,w,h,title,sub,c,desc,refs,extra={}) {
+    const n={id,x,y,w,h,title,sub,c,desc,refs,...extra};
+    nodes.push(n);
+    return n;
+  }
+  function edge(from,to,pts,tag='',c='call',dash=false,both=false) {
+    edges.push({from,to,pts,tag,c,dash,both});
+  }
+  function across(u,v,text='',c='call',dash=false,offset=0,both=false) {
+    const ltr=v.x>u.x, y=u.y+u.h/2+offset;
+    const a=ltr?u.x+u.w:u.x,b=ltr?v.x:v.x+v.w;
+    edge(u,v,[[a,y],[b,y]],text?[(a+b)/2,y-10,text]:null,c,dash,both);
+  }
+  function down(u,v,text='',c='call',dash=false,dx=0) {
+    const x=u.x+u.w/2+dx,y=u.y+u.h;
+    edge(u,v,[[x,y],[x,v.y]],text?[x+12,(y+v.y)/2,text,'start']:null,c,dash);
+  }
+  label(36,30,title,'ink',19,700);
+  label(width-36,30,subtitle,'call',15,600,'end');
+  return {width,height,nodes,edges,decorations,node,edge,across,down,label,frame,title,subtitle};
+}
+function overview(c) {
+  const {d,t,p,w,n,a,mp,multi,client,executor}=c;
+  const g=graph('01   /   请求到采样的调用链',c.dims+'     ·     '+n+' 个 Worker',1160,724);
+  const {label,frame,edge,across,down}=g;
+  const x=[48,446,844], y=[68,218,339,460,581];
+  const box=(col,row,...args)=>g.node('n'+row+col,x[col],y[row],268,68,...args);
+  const engine=box(mp?0:1,0,'Engine','add_request()  ·  step()','core',
+    'add_request() 先调用 Sequence.from_prompt()，保存本地对象并交给 Client。'+
+    (mp?'step() 按 seq_id 把副本传回的 token 和结束状态更新到本地 Sequence。':'调度器直接修改同一个 Sequence 对象，step() 整理完成的请求。'),'engine:78,108 seq:61,122');
+  const cl=box(mp?1:2,0,client,mp?'add_request()  ·  _drain()':'add_request()  ·  step()',mp?'dp':'core',
+    mp?'每条请求轮流交给一个副本。RequestWire.from_sequence() 封装请求。step() 只调用 _drain(block=True)，收到第一批结果后取走其余已到达的结果。':
+    'InprocClient 与 EngineCore 同进程。add_request() 和 step() 分别直接调用 EngineCore 的同名方法。即使 TP 或 PP 多卡，DP=1 仍使用它。',
+    mp?'client:43 mp:192,199,205,30':'client:43,26,30,33');
+  let origin=cl;
+  if(mp) {
+    origin=box(2,0,'run_engine_core_proc()','每个副本独立循环','dp',
+      '副本进程从 ZMQ 收到新增请求，调用 RequestWire.to_sequence() 重建 Sequence。只要 core.has_unfinished()，就主动执行 core.step()，再把 CoreOutput 发回主进程。','mp:69,43,64');
+    across(cl,origin,'ZMQ · 轮流分发','dp',false,-8);
+    across(origin,cl,'CoreOutput','dp',true,19);
+  } else {
+    const run=box(0,0,'run.py','run_single() / run_batch()','call',
+      '两种入口都创建一个 Engine，提交请求后反复调用 step()。批量示例将 temperature 设为 0，单请求使用配置中的采样参数。','run:59,107,145');
+    across(run,engine,'提交 / 推进');
+  }
+  across(engine,cl,mp?'提交 / 收取':'提交 / 推进','call',false,-8);
+  across(cl,engine,'outputs','back',true,19);
+  frame(20,170,1120,504);
+  label(48,193,mp?'副本内调用 × '+d+'    ·    每个副本独立调度，内部 dp_size = 1':'副本内调用    ·    Engine 和 EngineCore 在同一进程','core',14,650);
+  label(590,193,(t>1?'TP 组内归约':'无 TP 通信')+'    ·    '+(p>1?'PP 分 '+p+' 段传递中间张量':'同一段执行全部层'),'tp',14,600);
+  const core=box(2,1,'EngineCore','add_request()  ·  _step_sync()','core',
+    'add_request() 调 Scheduler.add()。同步 step() 依次调 schedule()、run()、read_samples() 和 update()。空批会提前返回。图中省略默认关闭的单卡 ZOS 分支。','core:52,58,63 cfg:42');
+  down(origin,core,mp?'独立推进':'直接调用','call',false,-17);
+  edge(core,origin,[[1045,218],[1045,136]],null,'back',true);
+  const scheduler=box(1,1,'Scheduler','add()  ·  schedule()  ·  update()','core',
+    'add() 将 Sequence 放入 waiting。schedule() 返回 ScheduledBatch。拿到采样结果后 update() 先处理 decode，再处理 prefill。未完成的 prefill 分块只推进缓存，不向序列追加 token。','sched:29,33,138,154,164 wire:11');
+  const kv=box(0,1,'KVManager','allocate()  ·  may_append()','core',
+    '每个副本一份逻辑块账本。申请或续写时访问 BlockManager 和前缀索引，更新时 sync_prefix()，完成或抢占时 deallocate()。真正的 KV 张量在各 Worker 的 KVPool。','kv:45,74,77,87 blocks:27 pool:18');
+  across(core,scheduler,'① 调度  ④ 更新');
+  across(scheduler,kv,'块表 / 前缀');
+  const ex=box(2,2,executor,'run()  ·  read_samples()','core',
+    'run() 先调用 ScheduledBatch.to_wire() 得到 SchedulerOutput。'+(multi?'collective_rpc() 广播 execute，rank 0 同时调用本地 Worker。':'直接交给唯一的 Worker。')+
+    (p>1?'rank '+a+' 分两次发回样本数和 token ID。':'样本数由本地 Worker 返回，read_samples() 也在本地读取。'),
+    multi?'exec:239,253,232 wire:18':'exec:140,145 wire:18');
+  down(core,ex,'② 执行  ③ 读回','call',false,-37);
+  let loop;
+  if(multi) {
+    const channel=box(1,2,'ControlChannel','broadcast(ControlCommand)','core',
+      'MultiprocExecutor.collective_rpc() 用 msgspec 编码执行命令。ControlChannel 在副本的 WORLD.cpu_group 上用 Gloo 广播长度和数据。传输的是调度信息，PP 的中间张量另走 NCCL。','exec:232,34 channel:19 group:15');
+    loop=box(0,2,'worker_loop()',(w===2?'rank 1':'rank 1 至 '+(w-1))+'  ·  等待命令','call',
+      '每个非零 rank 在自己的进程内接收和解码 ControlCommand，调用 worker.execute_model(cmd.sched)。'+(p>1?'只有 rank '+a+' 还要用 ControlChannel.send() 将结果送回 rank 0。':'结果由 rank 0 本地读取。'),'exec:88,16 channel:19,33');
+    across(ex,channel,'collective_rpc');
+    across(channel,loop,'Gloo · execute','core');
+  } else {
+    const blocks=box(0,2,'BlockManager','acquire_hit()  ·  allocate_fresh()','call',
+      'KVManager 查找前缀命中后复用已有块，缺少的部分调用 allocate_fresh()。块释放时决定保留在缓存中或归还空闲队列。','blocks:56,100,123 kv:45');
+    down(kv,blocks,'管理逻辑块');
+    const wire=box(1,2,'ScheduledBatch','to_wire() → SchedulerOutput','call',
+      '单卡同样提取本步的 SeqSchedule。prefill 只带当前分块，decode 只带最后一个 token。','wire:18,29,48');
+    across(ex,wire,'提取输入');
+  }
+  const driver=box(2,3,'Worker','rank 0  ·  execute_model()','tp',
+    '每个副本的 rank 0 都有本地 Worker，负责实际计算。'+(p>1?'它在首段，execute_model() 返回 None，采样结果来自末段。':'它也在末段，负责保留采样结果。'),'worker:182,189 runner:105');
+  down(ex,driver,'本地调用');
+  const runner=box(1,3,'ModelRunner','run_forward()  × '+w,'tp',
+    '每个 Worker 调自己的 ModelRunner。混合批先执行 _run_decode()，再执行 _run_prefill()，两者都先通过 Batch 构造设备输入。'+(p>1?'同一 tp_rank 的相邻 PP 段传递 hidden_states 和 residual。':'本卡执行全部模型层。'),'runner:105,140,191 batch:106,131');
+  across(driver,runner,'本卡前向');
+  if(multi) {
+    const others=box(0,3,'Worker','非零 rank  ·  execute_model() × '+(w-1),'tp',
+      '每个非零 rank 均有独立的 Worker、ModelRunner 与 KVPool。TP 组内算同一批的不同权重分片，PP 各段只算分配到的层。','worker:91,182 group:105 pool:9');
+    down(loop,others,'cmd.sched');
+    across(others,runner,'各卡前向');
+  } else {
+    const batch=box(0,3,'Batch','build_decode() / build_prefill()','tp',
+      '根据 SchedulerOutput 构建设备张量，包括输入 token、位置、块表、槽位和采样参数。','batch:106,131,204');
+    across(runner,batch,'构造输入');
+  }
+  const model=box(0,4,'Qwen3ForCausalLM','forward() → Qwen3Model','tp',
+    '本段依次执行 Qwen3DecoderLayer。'+(t>1?'每层 o_proj 和 down_proj 需要在 TP 组内做 all-reduce。':'TP 组大小为 1，集合通信直接返回。')+
+    (p>1?'非末段输出 IntermediateTensors，由 ModelRunner 发送到下一段。':''),'qwen:168,135,97 runner:94,97');
+  const head=box(1,4,'ParallelLMHead','argmax() / forward()','tp',
+    '仅末段在需要采样时进入 ModelRunner._sample_logits()。全贪心调用模型的 argmax()，其余批次走 compute_logits()，再由末段 tp_rank 0 调 Sampler。','runner:227,238 qwen:177,180 vocab:104,109 sampler:14');
+  const read=box(2,4,'Worker','rank '+a+'  ·  read_samples()','back',
+    '末段 tp_rank 0 保留有效结果。ModelRunner._stage_samples() 暂存到 CPU，read_samples() 等待拷贝完成，返回 p_ids、d_ids。'+
+    (p>1?'该 Worker 所在的 worker_loop() 先发数量再发 ID。':'由 Executor 直接调用该 Worker.read_samples()。'),'worker:189 runner:253,269 exec:16,'+(p>1?'88,253':multi?'253':'145'));
+  edge(runner,model,[[511,528],[511,552],[182,552],[182,581]],[337,542,'每段 · 模型前向'],'tp');
+  down(runner,head,'末段 · 经模型调用','tp',false,8);
+  across(head,read,'采样后暂存','back',true);
+  edge(read,ex,[[1112,615],[1130,615],[1130,373],[1112,373]],null,'back',true);
+  label(48,699,'实线为调用或命令    ·    虚线为结果回传','muted',14);
+  label(1112,699,(p>1?'Gloo 回传    rank '+a+' → 0    ·    先数量，后 token ID':'本地读回    rank 0    ·    p_ids, d_ids')+'    →    Scheduler.update()','back',14,600,'end');
+  g.note=(mp?'DP 把不同请求轮流分给 '+d+' 个副本。主进程只收结果，副本各自推进。':'DP=1 时，Engine.step() 同步进入 EngineCore.step()。')+
+    (multi?'每个副本内，rank 0 除了广播调度信息，也执行本卡前向。':'每个副本只有一个 Worker，执行命令不经过广播。')+
+    (p>1?'末段的 rank '+a+' 负责交回采样结果。':'');
+  return g;
+}
+function ranks(c) {
+  const {d,t,p,w,r,mp,multi,a,executor}=c;
+  const width=Math.max(1160,238*t+178), height=376+140*p;
+  const g=graph('02   /   副本 '+r+' 的进程与通信',c.dims+'     ·     world_size = '+w,width,height);
+  const {label,edge,frame,node,across,down}=g;
+  const start=r*w;
+  const deviceRange=w===1?'GPU '+start:'GPU '+start+' – '+(start+w-1);
+  const replicaTitle=mp?'MPClient.add_request()  →  ZMQ  →  run_engine_core_proc()':'InprocClient.step()  →  EngineCore.step()';
+  label(36,66,replicaTitle,mp?'dp':'core',16,600);
+  label(width-36,66,'副本 '+r+' / 共 '+d+' 个    ·    '+deviceRange,'ink',15,500,'end');
+  const core=node('core',36,95,272,66,'EngineCore','_step_sync()  ·  rank 0','core',
+    '每个副本的 rank 编号从 0 开始。'+(mp?'MPClient._replica_config() 把每份配置的 dp_size 改为 1，切出 '+w+' 个设备并调整 nccl_port。':'EngineCore 与 rank 0 的 Worker 在同一进程。'),'core:63 '+(mp?'mp:174,69':'client:33'));
+  const ex=node('ex',width/2-150,95,300,66,executor,'run()  ·  read_samples()','core',
+    (multi?'rank 0 使用 Gloo 广播命令，再调用自己的 Worker.execute_model()。其他 rank 在 worker_loop() 收到同一批调度信息。':'rank 0 直接调用 Worker.execute_model()。'),'exec:'+(multi?'239,88,253':'140,145'));
+  across(core,ex,'调度批次');
+  const ret=node('read',width-308,95,272,66,'Worker.read_samples()','rank '+a+'  ·  末段 TP 0','back',
+    'sampler_rank = (pp_size − 1) × tp_size = '+a+'。'+(a>0?'worker_loop() 通过 Gloo 向 rank 0 先发送 n_p、n_d，再发送 p_ids、d_ids。':'由 rank 0 本地读回，无需跨 rank 发送样本。'),'exec:16,'+(a>0?'88,253':multi?'253':'145')+' runner:269');
+  across(ret,ex,a>0?'Gloo · 两次回传':'本地读回','back',true);
+  frame(24,191,width-48,140*p+90);
+  label(48,218,multi?'rank 0 直接执行    ·    其他 rank 经 ControlChannel.broadcast() 接收 Gloo 命令':'rank 0 直接执行    ·    单卡无跨 rank 数据传输','core',15,600);
+  label(width-48,218,'每个格子为一个 Worker 进程','muted',14,500,'end');
+  const l=180, gap=52, bw=Math.min(340,(width-l-58-gap*(t-1))/t);
+  const x0=l+(width-l-58-(bw*t+gap*(t-1)))/2;
+  const grid=[];
+  for (let j=0;j<t;j++) {
+    label(x0+j*(bw+gap)+bw/2,255,'tp_rank '+j,'tp',15,650,'middle',true);
+  }
+  for (let i=0;i<p;i++) {
+    const y=280+i*140;
+    const members=range(t).map(j=>i*t+j);
+    const which=p===1?'全部层':i===0?'首段 · 嵌入':i===p-1?'末段 · 采样':'中间段';
+    label(48,y+28,'pp_rank '+i,'pp',15,650,'start',true);
+    label(48,y+55,which,'muted',14);
+    grid[i]=[];
+    for(let j=0;j<t;j++) {
+      const rank=i*t+j, gpu=start+rank;
+      const peers=range(p).map(k=>k*t+j);
+      const role=rank===0?(rank===a?'调度 + 采样':'调度 + 计算'):rank===a?'采样回传':i===p-1?'末段计算':'模型计算';
+      const detail='副本 '+r+'，rank '+rank+' = '+i+' × '+t+' + '+j+'。默认设备 cuda:'+gpu+'。'+
+        (t>1?' 同一 TP 组 ['+members.join(', ')+']。':' TP=1，无跨卡归约。')+
+        (p>1?' 同一 PP 组 ['+peers.join(', ')+']。':' 全部层在这个 PP 段。')+
+        (rank===a?' 末段的 tp_rank 0 负责保留有效采样结果。':i===p-1?' 参与词表计算和 TP 汇集，丢弃本地采样输出。':'')+
+        (i<p-1?' 向 rank '+(rank+t)+' 发送 hidden_states 和 residual。':'');
+      const cell=node('r'+rank,x0+j*(bw+gap),y,bw,78,'Worker · r'+rank,'GPU '+gpu+'  /  '+role,rank===a?'back':rank===0?'core':'tp',
+        detail,'group:105 worker:86,182 runner:94,97,227 exec:16');
+      grid[i][j]=cell;
+      if(j>0) across(grid[i][j-1],cell,'TP','tp',false,0,true);
+      if(i>0) down(grid[i-1][j],cell,'h + residual','pp',false,-32);
+    }
+  }
+  const sy=height-83;
+  label(42,sy,t>1?'↔   TP 同行    ·    NCCL 集合通信，横线表示同组，算法不限于相邻卡':'TP = 1    ·    all_reduce / all_gather 直接返回输入','tp',15,600);
+  label(42,sy+30,p>1?'↓    PP 同列    ·    相邻段通过 NCCL 传 hidden_states（h）和 residual':'PP = 1    ·    嵌入、全部解码层和输出头都在同一段','pp',15,600);
+  label(width-42,sy,'rank = pp_rank × TP + tp_rank','ink',15,550,'end',true);
+  label(width-42,sy+30,'sampler_rank = ('+p+' − 1) × '+t+' = '+a,'back',15,550,'end',true);
+  g.note=(mp?'选中的副本只处理分配给它的请求。不同副本可有相同的 rank 编号，彼此没有 TP 或 PP 通信。':'当前只有一个副本。')+
+    '默认映射为 GPU = 副本编号 × '+w+' + rank。指定 --device-ids 会改变物理映射，组内 rank 不变。';
+  return g;
+}
+// Indented branches preserve call ownership: consecutive siblings share a caller.
+function methodTree(title,subtitle) {
+  const g=graph(title,subtitle,1160,0);
+  const {label,edge,node}=g;
+  label(36,69,'调用者 → 被调用的方法或构造函数','call',14,600);
+  label(688,69,'执行条件与数据流','call',14,600);
+  const parents=[];
+  function row(depth,name,what,refs,color='call',more='') {
+    const i=g.nodes.length, x=36+depth*26, y=92+i*47;
+    const n=node('m'+i,x,y,642-x,36,name,'',color,more||what,refs,{compact:true});
+    if(depth>0) {
+      const par=parents[depth-1], mid=par.x+13;
+      edge(par,n,[[mid,par.y+par.h],[mid,y+18],[x,y+18]],null,'call');
+    }
+    parents[depth]=n;
+    label(688,y+18,what,color==='call'?'muted':color,14,500);
+    g.height=y+64;
+  }
+  return {g,row};
+}
+function forward(c) {
+  const {t,p,k,w,d,a,greedy}=c, first=k===0, last=k===p-1;
+  const {g,row}=methodTree('03   /   单个 Worker 的前向调用',c.dims+'     ·     pp_rank = '+k);
+  const group='['+range(t).map(j=>k*t+j).join(', ')+']';
+  const reduce=t>1?'TP all-reduce':'TP=1，直接返回';
+  row(0,'Worker.execute_model()','本副本 rank '+group+' 各自执行本段','worker:182','core');
+  row(1,'ModelRunner.run_forward()','混合批先 decode，再 prefill，仅执行非空分支','runner:105','core');
+  row(2,'_run_decode() / _run_prefill()','下方展开两条路径共用的步骤','runner:140,191','core',
+      '这里展示默认 eager 路径。--cg 可在满足批大小条件时用 CUDAGraphRunner.replay() 执行 decode 主体，PP 收发和采样留在图外。--compile 仅在整批 prefill 无缓存时走编译函数。');
+  row(3,'Batch.build_decode() / build_prefill()','构造 input_ids、位置、槽位和块表','batch:106,131');
+  if(!first) row(3,'_recv_intermediate() → recv_tensors()','从 PP 段 '+(k-1)+' 的相同 tp_rank 接收 h 和 residual','runner:97 comm:81','pp');
+  row(3,'Qwen3ForCausalLM.forward()',first?'输入 token ID 和位置':'输入包含上一段的 IntermediateTensors','qwen:168','core');
+  row(4,'Qwen3Model.forward()',p===1?'执行全部层':'只执行 get_pp_indices() 划定的层区间','qwen:135 utils:25','core');
+  if(first) row(5,'VocabParallelEmbedding.forward()','查本地词表，'+reduce,'vocab:67 comm:60,33','tp');
+  row(5,'Qwen3DecoderLayer.forward()','对每个本地层重复以下子树','qwen:97','core');
+  row(6,'RMSNorm.forward()','input_layernorm，保留 residual','norm:16 qwen:97');
+  row(6,'Qwen3Attention.forward()','自注意力分支','qwen:78','tp');
+  row(7,'QKVParallelLinear.forward()',t>1?'按头切 QKV，必要时复制 KV 头':'本卡计算完整 QKV','linear:103,140,180','tp',
+    'Q 头数须能被 TP 整除。当 TP 大于 KV 头数时，多个 TP rank 共享同一 KV 头的权重，需满足相应整除条件。');
+  row(7,'RMSNorm × 2 → RotaryEmbedding','分别归一化 Q、K，再应用 RoPE','qwen:78 norm:16 rope:42');
+  row(7,'Attention.forward()','调用自定义 attention 算子','attn:133');
+  row(8,'attention() → store_kvcache()','写入 KVPool 中当前层的 K/V，再算注意力','attn:45,26 pool:38','call',
+    'ModelRunner 用 attention_context 传递 AttnMetadata。attention() 先写缓存，prefill 使用 flash_attn_varlen_func，decode 使用 flash_attn_with_kvcache。');
+  row(7,'RowParallelLinear.forward()','o_proj  ·  '+reduce,'linear:88 comm:60,33','tp');
+  row(6,'RMSNorm.forward()','post_attention_layernorm，更新 residual','norm:16 qwen:97');
+  row(6,'Qwen3MLP.forward()','前馈网络分支','qwen:46','tp');
+  row(7,'MergedColumnParallelLinear.forward()',t>1?'gate_up_proj 按输出切分，不汇集':'本卡计算完整 gate / up 投影','linear:184,206','tp');
+  row(7,'SiluAndMul.forward()','激活并逐元素相乘','act:7');
+  row(7,'RowParallelLinear.forward()','down_proj  ·  '+reduce,'linear:88 comm:60,33','tp');
+  if(last) {
+    row(5,'RMSNorm.forward()','末段的最终归一化','qwen:135 norm:16');
+    row(3,'ModelRunner._sample_logits()','decode 或有请求需要采样的 prefill','runner:227,191','back',
+      '若本批 prefill 都处于分块中途，跳过采样，采样 rank 返回占位结果。只有完成 prompt 的请求才追加输出 token。');
+    if(greedy) {
+      row(4,'Qwen3ForCausalLM.argmax()','整批 temperature ≤ 1e−5，直接求最大值','qwen:180 batch:204','back');
+      row(5,'ParallelLMHead.argmax()',t>1?'两次 all-gather，汇集局部最大值和全局 ID':'在本地取最大值，跳过跨卡通信','vocab:109 comm:64,13','tp');
+    } else {
+      row(4,'Qwen3ForCausalLM.compute_logits()','收集完整词表的 logits','qwen:177','back');
+      row(5,'ParallelLMHead.forward()',t>1?'all-gather 拼回 logits，截掉补齐部分':'本地计算 logits，截掉补齐部分','vocab:104 comm:64,13','tp');
+      row(4,'ModelRunner._sample() → Sampler.forward()','仅 rank '+a+' 执行，使用批内各请求的采样参数','runner:238 sampler:14','back');
+    }
+    row(2,'ModelRunner._stage_samples()','仅 rank '+a+' 有有效 ID，异步拷到 CPU','runner:253,269','back',
+      '末段每个 rank 都调用此方法，只有 tp_rank 0 持有有效结果。之后 Worker.read_samples() 调 ModelRunner.read_samples()，等拷贝完成后取回 p_ids、d_ids。');
+  } else {
+    row(3,'_send_intermediate() → send_tensors()','发送 h 和 residual 给 PP 段 '+(k+1)+' 的相同 tp_rank','runner:94 comm:74','pp');
+  }
+  g.note='当前展示 '+d+' 个副本各自 '+w+' 个 Worker 中的一个。'+
+    (last?'末段 tp_rank 0 对应 rank '+a+'。'+(greedy?'全贪心路径不调用 Sampler。':'仅这个 rank 调用 Sampler。'):'本段只输出中间张量。切换到末段可查看词表输出和采样。')+
+    '树中兄弟节点按源码顺序列出，同一行的箭头表示合并展示的调用步骤。';
+  return g;
+}
+function startup(c) {
+  const {d,t,p,w,mp,multi,client,executor}=c;
+  const {g,row}=methodTree('04   /   run.py 启动与对象构造',c.dims+'     ·     '+d+' 个 EngineCore');
+  row(0,'run.py · _make_engine()','run_single / run_batch 共用的创建入口','run:59,107,145','core');
+  row(1,'EngineConfig(...)','num_gpus = '+d+' × '+t+' × '+p+' = '+d*w+'，每个 world 有 '+w+' 个 rank','cfg:10,65,69');
+  row(1,'Engine.__init__()','构造一个前端 Engine，加载 tokenizer','engine:17,45','core');
+  row(2,'make_client()','按 dp_size 选择 EngineCoreClient 的实现','client:43,12','core');
+  if(mp) {
+    row(3,'MPClient.__init__()','创建 '+d+' 个副本进程及独立的 ZMQ 通道','mp:122','dp');
+    row(4,'MPClient._replica_config()','每份配置重设 dp_size=1，分配设备和端口','mp:174','dp');
+    row(4,'spawn → run_engine_core_proc()','以下构造过程在各副本内独立执行','mp:69,122','dp');
+  }
+  const k=mp?5:3;
+  row(k,'EngineCore.__init__()',mp?'副本主进程也是本副本的 rank 0':'前端进程兼任 rank 0','core:16','core');
+  row(k+1,'create_executor()','按 tp_size × pp_size = '+w+' 选择 Executor','exec:273,40','core');
+  row(k+2,executor+'.__init__()',multi?'构造副本的本地 Worker 与其他 Worker':'构造唯一的 Worker 并调用 init_environment()','exec:'+(multi?'160':'119'),'core');
+  if(multi) {
+    row(k+3,'_spawn_world()','rank = pp_rank × TP + tp_rank','exec:184','core');
+    row(k+4,'spawn → _spawn_worker()','非零 rank 各启动一个进程，共 '+(w-1)+' 个','exec:77','dp');
+    row(k+5,'Worker.init_environment()','各非零 rank 建立进程组，下方展开相同逻辑','worker:55 exec:77','tp');
+    row(k+5,'Worker.initialize()','每个非零 rank 创建自己的模型和 KVPool','worker:91 exec:77','tp');
+    row(k+5,'dist.barrier() → worker_loop()','同步完成后等待 ControlCommand','exec:77,88');
+    row(k+4,'Worker(...)','rank 0 在当前进程构造本地 Worker','exec:184 worker:29','tp');
+  } else {
+    row(k+3,'Worker(...)','在当前进程构造并绑定本地设备','worker:29,86','tp');
+  }
+  const j=k+(multi?4:3);
+  row(j,'Worker.init_environment()','初始化 NCCL 环境，建立 WORLD、TP、PP 组','worker:55','tp');
+  row(j+1,'init_distributed_environment()','初始化 WORLD，world_size = '+w,'group:131,15');
+  row(j+1,'initialize_model_parallel()','TP 组大小 '+t+'，PP 组大小 '+p,'group:105','tp');
+  if(p>1) row(j+1,'set_pp_layer_ranges()','仅当配置了 --pp-layer-counts 时执行','worker:55 utils:31,25','pp');
+  if(!multi) {
+    row(k+1,'EngineCore._init_kv()','初始化调度所需的 KV 账本和 Scheduler','core:47','core');
+    row(k+2,'UniprocExecutor.init_kv()','首次调用时初始化 Worker','exec:126','core');
+  }
+  row(j,'Worker.initialize()','初始化当前卡的模型、缓存和执行器','worker:91','tp');
+  row(j+1,'Worker._load_model()','构造 Qwen3ForCausalLM，再加载权重','worker:109 qwen:158');
+  row(j+2,'Qwen3ForCausalLM → Qwen3Model','get_pp_indices() 确定当前段的层范围','qwen:158,107 utils:25','pp',
+    '默认每段取总层数整除 PP 的结果，余数分给末段。首段有嵌入层，末段有最终归一化与输出头。可用 --pp-layer-counts 覆盖分层方案。');
+  row(j+2,'load_model() → load_weights()','筛选本段参数，按 TP 分片加载权重','loader:71 qwen:183','tp');
+  row(j+1,'Sampler()','创建采样器，实际使用取决于阶段和策略','sampler:13 runner:227');
+  row(j+1,'Worker._make_kv() → KVPool','每张卡按本段层数和本地 KV 头数分配张量','worker:138 pool:9,38,59','tp',
+    '若未指定块数，KVPool.auto_num_blocks() 先估算本地容量，再在副本内通过 all_gather 取各 rank 的最小值。');
+  row(j+1,'ModelRunner(...) → Batch(...)','持有模型、采样器、KVPool 和批次缓冲区','runner:23 batch:33','tp');
+  if(multi) {
+    row(k+3,'ControlChannel(...)','使用 WORLD.cpu_group 协调执行命令','exec:160 channel:15','core');
+    row(k+1,'EngineCore._init_kv()','此时所有 Worker 已经完成初始化','core:47','core');
+    row(k+2,'MultiprocExecutor.init_kv()','使用 Worker 报告的块数','exec:219','core');
+  }
+  row(k+3,'Executor._kv_manager() → KVManager','副本级逻辑块账本，每个副本一份','exec:48 kv:9','core');
+  row(k+4,'BlockManager + make_prefix_index()','前缀索引可选 hash、radix、none','blocks:27 index:13 kv:9');
+  row(k+2,'_build_scheduler() → Scheduler','将 KVManager 交给调度器','core:38 sched:9','core');
+  if(!mp) row(3,'InprocClient(engine_core)','将已构造的 EngineCore 包装为客户端','client:26,43','core');
+  g.note='本图按 run.py 的创建顺序展开。另一个入口 run_torchrun.py 只支持 DP=1，要求 WORLD_SIZE = TP × PP。各 rank 先构造 Worker，rank 0 注入 MultiprocExecutor，其他 rank 进入 worker_loop()，跳过本地 _spawn_world()。';
+  return g;
+}
+function branches(c) {
+  const {d,t,p,a,mp,multi,w}=c;
+  const g=graph('05   /   并行分支对照',c.dims+'     ·     '+d*w+' 张 GPU',1160,834);
+  const {label,node,edge,down,across,frame}=g;
+  const left=(id,cy,...args)=>node(id,36,cy-34,264,68,...args);
+  const right=(id,cy,...args)=>node(id,860,cy-34,264,68,...args);
+  const mid=(id,cy,...args)=>node(id,440,cy-34,280,68,...args);
+  // The two arms show alternatives for Client and Executor, then both sublayers.
+  function fork(src,dst,arms,reverse=false) {
+    const y=src.y+34;
+    for(const part of arms) {
+      const [n,from,to,active]=part;
+      const pathColor=active?n.c:'muted';
+      const dy=n.y+34, delta=dy<y?-13:13;
+      const flip=pts=>pts.map(([x,y])=>[reverse?1160-x:x,y]);
+      edge(src,n,flip([[300,y+delta],[318,y+delta],[318,dy],[440,dy]]),
+        [reverse?780:380,dy-12,from],pathColor,!active);
+      edge(n,dst,flip([[720,dy],[842,dy],[842,y+delta],[860,y+delta]]),
+        [reverse?380:780,dy-12,to],pathColor,!active);
+    }
+  }
+  frame(18,55,1124,183);
+  frame(18,264,1124,183);
+  frame(18,596,1124,183);
+  const e=left('eng',146,'Engine','add_request()  ·  step()','core',
+    'make_client() 只看 dp_size。DP=1 时选 InprocClient，DP>1 时选 MPClient。','engine:17,78,108 client:43');
+  const ip=mid('ip',103,'InprocClient','共享同一个 Sequence',mp?'muted':'core',
+    '在同一进程中直接转调 EngineCore 的 add_request() 和 step()。','client:26,30,33');
+  const dp=mid('dp',189,'MPClient','按请求轮流选择副本',mp?'dp':'muted',
+    '请求经 ZMQ 送入 run_engine_core_proc()。副本独立调用 core.step()，前端的 MPClient.step() 仅收结果。','mp:192,199,69');
+  const core=right('core',146,'EngineCore','add_request()  ·  step()','core',
+    '每个副本都构造一个 EngineCore 和独立的 Scheduler。add_request() 委托给 Scheduler.add()。','core:16,52,58 sched:29');
+  fork(e,core,[[ip,'DP = 1','直接调用',!mp],[dp,'DP > 1','ZMQ → 副本',mp]]);
+  const sync=right('sync',355,'EngineCore','_step_sync()','core',
+    '由 Scheduler.schedule() 生成本轮 ScheduledBatch，调用 Executor.run() 和 read_samples()，再通过 Scheduler.update() 回写。','core:63 sched:33,154');
+  down(core,sync,'同步路径','core',false,-35);
+  const one=mid('one',312,'UniprocExecutor','run() → 本地 Worker',multi?'muted':'core',
+    '副本内只有一个 Worker，仍然会用 ScheduledBatch.to_wire() 提取本轮输入。','exec:140,145 wire:18');
+  const many=mid('many',398,'MultiprocExecutor','run() → 本地 + Gloo 广播',multi?'core':'muted',
+    'rank 0 直接执行，其他 rank 的 worker_loop() 从 ControlChannel 收命令后调用 Worker.execute_model()。','exec:239,232,88 channel:19');
+  const worker=left('worker',355,'Worker','execute_model()  × '+w+' / 副本','tp',
+    '每个 rank 对应一个 Worker，调用该卡的 ModelRunner。执行后只有末段会返回样本数量。','worker:182 runner:105');
+  fork(sync,worker,[[one,'TP × PP = 1','直接调用',!multi],[many,'TP × PP > 1','各 rank 执行',multi]],true);
+  const runner=left('runner',521,'ModelRunner','run_forward()','tp',
+    '如果 PP>1，非首段先接收中间张量，非末段把计算结果交给下一个相同 tp_rank 的 Worker。','runner:105,94,97');
+  down(worker,runner,'每卡一份','tp',false,-35);
+  const lm=mid('lm',521,'Qwen3ForCausalLM','forward()','tp',
+    '每次前向只计算当前 PP 段的模型层，末段需要采样时再由 ModelRunner 发起 argmax 或 compute_logits。','qwen:168,177,180');
+  const model=right('model',521,'Qwen3Model',p>1?'只执行本段的层':'执行全部层','pp',
+    '首段有 VocabParallelEmbedding，末段有最终 RMSNorm。PP=1 时两者都在同一段。','qwen:107,135 utils:25');
+  across(runner,lm,'decode / prefill','tp');
+  across(lm,model,'forward()','tp');
+  const layer=right('layer',687,'Qwen3DecoderLayer','forward()','tp',
+    '每层先做 input_layernorm 和注意力，再做 post_attention_layernorm 和 MLP。两条分支按此顺序执行。','qwen:97');
+  down(model,layer,'逐层调用','pp',false,-35);
+  const attn=mid('attn',644,'Qwen3Attention','QKVParallelLinear → Attention','tp',
+    'QKV 投影后还有 Q、K 归一化和 RoPE，局部注意力结果交给 o_proj。','qwen:78 linear:180 attn:133');
+  const mlp=mid('mlp',730,'Qwen3MLP','MergedColumnParallelLinear','tp',
+    'gate_up_proj 的结果经 SiluAndMul 激活与相乘，再交给 down_proj。','qwen:46 linear:206 act:7');
+  const row=left('row',687,'RowParallelLinear',t>1?'每层两次 TP all-reduce':'TP = 1，归约直接返回','tp',
+    'o_proj 和 down_proj 是两个不同的 RowParallelLinear 实例，各自调用 tensor_model_parallel_all_reduce()。','linear:88 comm:60,33');
+  fork(layer,row,[[attn,'① 注意力','o_proj',true],[mlp,'② 前馈网络','down_proj',true]],true);
+  label(36,806,'实线为当前路径    ·    灰色虚线为其他配置    ·    底部两条分支依次执行','muted',14,550);
+  label(1124,806,(p>1?'PP 分 '+p+' 段传递 hidden_states 和 residual':'PP 单段')+'    ·    采样 rank '+a,'pp',14,600,'end');
+  g.note='先看 DP 选 Client，再看副本内的 TP × PP 选 Executor。PP 决定每个 Worker 执行哪些层，TP 决定每层怎样切分权重和汇总结果。末段的采样与回传见调用总览。';
+  return g;
+}
+const makers=[overview,ranks,forward,startup,branches];
+function asSVG(g,interactive=false) {
+  const {width:w,height:h}=g;
+  const drawText=(x,y,text,c='ink',size=16,weight=500,align='middle',code=false)=>
+    '<text x="'+x+'" y="'+y+'" text-anchor="'+align+'" dominant-baseline="central" fill="'+ink(c)+'" font-family="'+(code?mono:sans)+'" font-size="'+size+'" font-weight="'+weight+'">'+esc(text)+'</text>';
+  const rect=(x,y,w,h,stroke,fill,r=9,sw=1.3)=>
+    '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+r+'" stroke="'+stroke+'" stroke-width="'+sw+'" fill="'+fill+'"/>';
+  const markers=Object.keys(colors).map(c=>'<marker id="arr-'+c+'" orient="auto-start-reverse" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="9" refY="5"><path d="M0,0 L9,5 L0,10 Z" fill="'+ink(c)+'"/></marker>').join('');
+  const body=['<title>'+esc(g.title+' · '+g.subtitle)+'</title><desc>'+esc(g.note)+'</desc><defs>'+markers+'</defs>',rect(0,0,w,h,'none','#ffffff',0)];
+  for(const d of g.decorations) {
+    body.push(d.w?rect(d.x,d.y,d.w,d.h,ink(d.c),colors[d.c][1],12,1):
+      drawText(d.x,d.y,d.text,d.c,d.size,d.weight,d.align,d.code));
+  }
+  for(const e of g.edges) {
+    const marker='url(#arr-'+e.c+')';
+    body.push('<path d="M'+e.pts.map(pt=>pt.join(',')).join(' L')+'" fill="none" stroke="'+ink(e.c)+'" stroke-width="'+(e.from.compact?1.25:1.8)+'" stroke-linejoin="round"'+
+      (e.dash?' stroke-dasharray="6 4"':'')+(e.both?' marker-start="'+marker+'"':'')+' marker-end="'+marker+'"/>');
+    if(e.tag) body.push(drawText(e.tag[0],e.tag[1],e.tag[2],e.c,13.5,550,e.tag[3]));
+  }
+  for(const n of g.nodes) {
+    const {x,y,w,h,title,sub,c,compact,id}=n;
+    body.push('<g'+(interactive?' role="button" tabindex="0" data-node="'+id+'" aria-label="'+esc(title+' '+sub+'，查看源码')+'"':'')+'>',
+      rect(x,y,w,h,ink(c),colors[c][1],compact?6:10,compact?1.05:1.35));
+    if(compact) body.push(drawText(x+15,y+h/2,title,'ink',15.5,600,'start',true));
+    else body.push(drawText(x+w/2,y+h/2-12,title,'ink',17.5,650,'middle',true),
+                   drawText(x+w/2,y+h/2+14,sub,c,14.5,500));
+    body.push('</g>');
+  }
+  return body.join('');
+}
+function standalone(g) {
+  return '<svg xmlns="http://www.w3.org/2000/svg" width="'+g.width+'" height="'+g.height+'" viewBox="0 0 '+g.width+' '+g.height+'">'+asSVG(g)+'</svg>';
+}
+function drawPage(g,name) {
+  const cells=['<mxCell id="0"/><mxCell id="1" parent="0"/>'];
+  let serial=1;
+  const next=()=> 'v'+(++serial);
+  function vertex(id,text,x,y,w,h,style) {
+    cells.push('<mxCell id="'+id+'" value="'+esc(text)+'" style="'+esc(style)+'" vertex="1" parent="1"><mxGeometry x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" as="geometry"/></mxCell>');
+  }
+  function textCell(x,y,text,c,size,weight,align='middle',code=false) {
+    const width=Math.min(g.width,Math.ceil([...text].reduce((a,b)=>a+(b.charCodeAt(0)>255?1.1:0.71)*size,0)+10));
+    const offset=align==='middle'?width/2:align==='end'?width:0;
+    vertex(next(),text,x-offset,y-size,width,size*2,'text;html=0;strokeColor=none;fillColor=none;spacing=0;align='+
+      ({middle:'center',start:'left',end:'right'}[align])+';verticalAlign=middle;whiteSpace=nowrap;fontColor='+ink(c)+
+      ';fontSize='+size+';fontStyle='+(weight>=600?1:0)+';fontFamily='+(code?'Consolas':'Microsoft YaHei')+';');
+  }
+  for(const d of g.decorations) {
+    if(d.w) vertex(next(),'',d.x,d.y,d.w,d.h,'rounded=1;arcSize=5;connectable=0;strokeColor='+ink(d.c)+';fillColor='+colors[d.c][1]+';');
+    else textCell(d.x,d.y,d.text,d.c,d.size,d.weight,d.align,d.code);
+  }
+  for(const n of g.nodes) {
+    const content='<b>'+esc(n.title)+'</b>'+(n.sub?'<br><font style="font-size:14px" color="'+ink(n.c)+'">'+esc(n.sub)+'</font>':'');
+    vertex(n.id,content,n.x,n.y,n.w,n.h,'rounded=1;arcSize=16;html=1;whiteSpace=wrap;strokeWidth=1.3;'+
+      'strokeColor='+ink(n.c)+';fillColor='+colors[n.c][1]+';fontFamily=Consolas;fontColor='+ink('ink')+
+      ';fontSize='+(n.compact?15:17)+';'+(n.compact?'align=left;spacingLeft=12;':'align=center;'));
+  }
+  for(const e of g.edges) {
+    const port=(n,pt,key)=>key+'X='+((pt[0]-n.x)/n.w).toFixed(5)+';'+key+'Y='+((pt[1]-n.y)/n.h).toFixed(5)+';'+key+'Perimeter=0;';
+    const style='noEdgeStyle=1;rounded=1;endArrow=block;endFill=1;strokeColor='+ink(e.c)+';strokeWidth=1.6;'+
+      (e.dash?'dashed=1;':'')+(e.both?'startArrow=block;startFill=1;':'')+
+      port(e.from,e.pts[0],'exit')+port(e.to,e.pts.at(-1),'entry');
+    const bends=e.pts.slice(1,-1).map(pt=>'<mxPoint x="'+pt[0]+'" y="'+pt[1]+'"/>').join('');
+    cells.push('<mxCell id="'+next()+'" edge="1" parent="1" source="'+e.from.id+'" target="'+e.to.id+'" style="'+style+'"><mxGeometry relative="1" as="geometry">'+
+      (bends?'<Array as="points">'+bends+'</Array>':'')+'</mxGeometry></mxCell>');
+    if(e.tag) textCell(e.tag[0],e.tag[1],e.tag[2],e.c,13,500,e.tag[3]);
+  }
+  return '<diagram name="'+esc(name)+'"><mxGraphModel grid="1" gridSize="10" page="1" pageWidth="'+g.width+'" pageHeight="'+g.height+'"><root>'+cells.join('')+'</root></mxGraphModel></diagram>';
+}
+function drawFile(c) {
+  return '<mxfile host="app.diagrams.net" compressed="false">'+makers.map((make,i)=>drawPage(make(c),views[i])).join('')+'</mxfile>';
+}
+function download(name,data,type) {
+  const url=URL.createObjectURL(new Blob([data],{type:type+';charset=utf-8'}));
+  const a=document.createElement('a');
+  a.href=url; a.download=name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+const fileName=()=> 'v4-dp'+s.dp+'-tp'+s.tp+'-pp'+s.pp;
+el('svgOut').onclick=()=>download(fileName()+'-'+views[s.view]+'.svg',standalone(current),'image/svg+xml');
+el('drawOut').onclick=()=>download(fileName()+'.drawio',drawFile(config()),'application/xml');
+let current, zoom=null, selected;
+function closeDetail(restore=false) {
+  el('detail').hidden=true;
+  if(selected) {
+    selected.classList.remove('chosen');
+    if(restore) selected.focus({preventScroll:true});
+  }
+  selected=null;
+}
+function inspect(target) {
+  if(target===selected) { closeDetail(); return; }
+  closeDetail();
+  const n=current.nodes.find(n=>n.id===target.dataset.node);
+  selected=target; target.classList.add('chosen');
+  el('symbol').textContent=n.title+(n.sub?' · '+n.sub:'');
+  el('explain').textContent=n.desc;
+  el('refs').replaceChildren();
+  for(const ref of n.refs.split(' ')) {
+    const [key,lines]=ref.split(':');
+    for(const line of lines.split(',')) {
+      const a=document.createElement('a');
+      a.href='../'+paths[key]+'#L'+line; a.target='_blank'; a.rel='noopener';
+      a.textContent=paths[key]+':'+line;
+      el('refs').append(a);
+    }
+  }
+  el('detail').hidden=false;
+}
+el('close').onclick=()=>closeDetail(true);
+document.addEventListener('keydown',e=>{if(e.key==='Escape') closeDetail(true);});
+el('diagram').addEventListener('click',e=>{
+  const target=e.target.closest('[data-node]');
+  if(target) inspect(target);
+  else closeDetail();
+});
+el('diagram').addEventListener('keydown',e=>{
+  if(e.target.dataset.node && (e.key==='Enter'||e.key===' ')) {e.preventDefault(); inspect(e.target);}
+});
+function resize() {
+  const width=el('viewport').clientWidth;
+  const auto=Math.max(width,Math.min(current.width,960));
+  el('diagram').style.width=(zoom===0?width:zoom===null?auto:Math.round(zoom*current.width))+'px';
+}
+function magnify(f) {
+  zoom=Math.max(.35,Math.min(2.5,el('diagram').getBoundingClientRect().width*f/current.width));
+  resize();
+}
+el('minus').onclick=()=>magnify(.85);
+el('plus').onclick=()=>magnify(1/.85);
+el('fit').onclick=()=>{zoom=0;resize();};
+window.addEventListener('resize',resize);
+function choices(id,items) {
+  el(id).replaceChildren(...items.map(i=>new Option(String(i),String(i))));
+}
+function show() {
+  closeDetail();
+  const c=config();
+  current=makers[s.view](c);
+  choices('replica',range(c.d));
+  choices('stage',range(c.p));
+  for(const key of ['dp','tp','pp','replica','stage','sampling']) el(key).value=s[key];
+  el('dScope').hidden=s.view!==1||!c.mp;
+  el('pScope').hidden=s.view!==2||c.p===1;
+  el('sScope').hidden=s.view!==2||c.k!==c.p-1;
+  [...el('presets').children].forEach((b,i)=>{
+    const [,d,t,p]=presets[i];
+    b.setAttribute('aria-pressed',String(c.d===d&&c.t===t&&c.p===p));
+  });
+  [...el('views').children].forEach((b,i)=>b.setAttribute('aria-pressed',String(i===s.view)));
+  el('summary').textContent=c.client+'  ·  '+c.executor+'　 /　'+c.d+' 个副本，每副本 '+c.w+' 个 rank，共 '+c.n+' 张 GPU';
+  const svg=el('diagram');
+  svg.setAttribute('viewBox','0 0 '+current.width+' '+current.height);
+  svg.setAttribute('aria-label',current.title+'，'+current.subtitle);
+  svg.innerHTML=asSVG(current,true);
+  resize();
+  el('caption').innerHTML='<strong>'+['读图','设备映射','前向范围','入口差异','分支条件'][s.view]+'</strong>'+esc(current.note);
+  if(s.view===3) el('caption').innerHTML+=' <a href="../run_torchrun.py#L94">查看 _run_driver()</a>';
+}
+function change(opts) {
+  if(opts.view!==undefined || opts.tp!==undefined || opts.pp!==undefined) {
+    zoom=null;
+    el('viewport').scrollLeft=0;
+  }
+  if(opts.pp!==undefined && s.pp!==opts.pp) s.stage=opts.pp-1;
+  Object.assign(s,opts);
+  s.replica=Math.min(s.replica,s.dp-1);
+  s.stage=Math.min(s.stage,s.pp-1);
+  show();
+}
+function addButton(root,label,fn) {
+  const btn=document.createElement('button');
+  btn.textContent=label; btn.onclick=fn; el(root).append(btn);
+}
+for(const [name,dp,tp,pp] of presets) addButton('presets',name,()=>change({dp,tp,pp}));
+views.forEach((name,i)=>addButton('views',name,()=>change({view:i})));
+for(const key of ['dp','tp','pp','replica','stage','sampling']) {
+  if(['dp','tp','pp'].includes(key)) choices(key,[1,2,3,4,5,6,7,8]);
+  el(key).onchange=()=>change({[key]:key==='sampling'?el(key).value:Number(el(key).value)});
+}
+show();
+</script>
+</body>
+</html>

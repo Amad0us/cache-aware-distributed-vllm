@@ -1,5 +1,5 @@
 from __future__ import annotations
-
+# 延迟类型注解的求值，不许导入对应类便能在类型注解里使用
 import argparse
 import time
 from pathlib import Path
@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from src import Engine
+# 仅在语义分析的类型检查阶段导入Engine，即在运行时若不是真的需要该类，则不会导入
 
 HERE = Path(__file__).resolve().parent
 
@@ -91,10 +92,13 @@ def _make_engine(cfg: dict) -> Engine:
 
 def _warmup(engine: Engine, prompt_lens: list[int]) -> float:
     warm_sp = SamplingParams(temperature=0.0, max_tokens=2, ignore_eos=True)
+    # max_tokens=2刚好完成prefill和decode两类任务
     return warmup_engine(
         prompt_lens,
-        add_request=engine.add_request,
+        add_request=engine.add_request, # 传递的是函数本身
         drain=lambda: drain_engine(engine.has_unfinished, engine.step),
+        # 此处lambda的作用是将本需要传入两个参数的函数封装成一个无参回调函数，
+        # 供其内部直接drain()调用，has_un..和step都是函数
         sync=cuda_sync,
         sampling_params=warm_sp,
     )
@@ -116,7 +120,7 @@ def run_single(cfg: dict) -> None:
 
     cuda_sync()
     t0 = time.perf_counter()
-    t_first = None
+    t_first = None # 用于确认TTFT
     while not seq.is_finished:
         engine.step()
         if t_first is None and seq.num_completion_tokens > 0:
@@ -130,10 +134,10 @@ def run_single(cfg: dict) -> None:
     print(f"Prompt: {prompt}")
     print(f"{prompt}{text}")
     print_bench_report(
-        (t_first - t0) if t_first is not None else None,
+        (t_first - t0) if t_first is not None else None, # TTFT
         len(completion),
         t_end - t0,
-        decode_s=(t_end - t_first) if t_first is not None else None,
+        decode_s=(t_end - t_first) if t_first is not None else None, 
         warmup_s=warmup_s,
     )
 

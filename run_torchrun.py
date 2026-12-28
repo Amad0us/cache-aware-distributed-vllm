@@ -21,23 +21,23 @@ from src import EngineConfig, SamplingParams
 DEFAULTS = {
     "model": "Qwen3-0.6B",
     "context_len": 4096,
-    "max_num_seqs": 256,
+    "max_num_seqs": 256, # 单次调度允许的最大并发序列数
     "max_num_batched_tokens": 8192,
     "kvcache_block_size": 256,
-    "prefix_backend": "hash",
+    "prefix_backend": "hash", # 前缀缓存的索引实现方式
     "gpu_memory_utilization": 0.85,
-    "num_kvcache_blocks": 0,
+    "num_kvcache_blocks": 0, # KV Cache 物理块数量，通常为 0 时自动计算
     "dtype": "auto",
-    "enforce_eager": True,
-    "torch_compile": False,
-    "compile_mode": "reduce-overhead",
-    "compile_dynamic": True,
-    "pp_layer_counts": None,
-    "device_ids": None,
-    "nccl_port": 29500,
-    "master_addr": "127.0.0.1",
-    "master_port": 29500,
-    "nccl_ifname": "",
+    "enforce_eager": True, # 强制使用即时执行模式，通常禁用 CUDA Graph
+    "torch_compile": False, # 是否启用编译优化
+    "compile_mode": "reduce-overhead", # 若启动，则采用降低开销模式
+    "compile_dynamic": True, # 编译优化时是否支持动态张量形状
+    "pp_layer_counts": None, # 流水线并行（PP）中各阶段分配的模型层数，默认自动划分
+    "device_ids": None, # 参与推理的 GPU 编号列表，默认由程序决定
+    "nccl_port": 29500, # 程序为NCCL通信初始化配置的端口
+    "master_addr": "127.0.0.1", # 分布式通信主节点的IP地址，默认本机
+    "master_port": 29500, # 分布式进程组初始化时使用的主节点端口
+    "nccl_ifname": "", 	# NCCL使用的网络接口名称，默认留空，由系统自动选择
 }
 
 
@@ -140,20 +140,24 @@ def main() -> None:
     p.add_argument("--device-ids", type=str, default=None, help="逗号分隔设备映射（覆盖 config）")
     args = p.parse_args()
 
-    rank = int(os.environ.get("RANK", "0"))
-    local_rank = int(os.environ.get("LOCAL_RANK", "0"))
-    world_size = int(os.environ.get("WORLD_SIZE", "1"))
+    rank = int(os.environ.get("RANK", "0")) # 当前进程的全局编号
+    local_rank = int(os.environ.get("LOCAL_RANK", "0")) # 当前进程在本机上的编号
+    # 一般=本机上该进程所对应的的gpu号
+    world_size = int(os.environ.get("WORLD_SIZE", "1")) # 所有机器参与推理的总进程数
+    # 一般等于所有机器上加起来参与推理的gpu数
 
     config = _load_config(args)
     tp, pp = config.tp_size, config.pp_size
-    if tp * pp != world_size:
+    if tp * pp != world_size: # 该启动入口没有DP的参与
         raise SystemExit(
             f"tp({tp}) * pp({pp}) = {tp * pp} != WORLD_SIZE({world_size}). "
             f"请用 torchrun --nproc_per_node 等参数对齐。"
         )
-    tp_rank = rank % tp
-    pp_rank = rank // tp
-
+    tp_rank = rank % tp # 不同tp_rank之间会发生tp层面的数据传输
+    # 同一tp_rank则说明他们在参数层面的拆分位于同一侧
+    pp_rank = rank // tp # 不同pp_rank之间会发生pp层面的数据传输
+    # 同一pp_rank则说明他们在层数层面的拆分位于同一层
+    # 一般会将相对高频率的ALL_Reduce和ALL_Gather
     from src.compute.worker import Worker
     from src.distributed import set_nccl_env
     from src.control.executor import worker_loop
