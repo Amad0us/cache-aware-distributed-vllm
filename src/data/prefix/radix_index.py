@@ -89,6 +89,10 @@ class RadixPrefixIndex:
             self.tree.dec_ref(node)
 
     def pin_match(self, seq: Sequence, num_cached: int) -> None:
+        # 将当前请求命中的前缀在 RadixTree 中固定住，防止它在请求运行期间被缓存淘汰机制删除
+        # 通过增加路径上节点的引用次数的方式，防止其被淘汰
+        # 核心原因在于radix_index和Hash_index二者对于页面的淘汰逻辑不一样，前者由blockManager主导
+        # 依据cached列表选定，没有叶子节点和树节点的概念用于分辨淘汰优先级，而后者则非也
         if num_cached <= 0:
             return
         key = self._block_hashes(seq, num_cached)

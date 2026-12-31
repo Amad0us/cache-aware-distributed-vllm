@@ -6,7 +6,8 @@ import msgspec
 
 from .sequence import Sequence
 
-
+# msgspec.struct的用法类似于dataclass
+# 可以通过encode()和decode()序列化与反序列化转化为二进制序列，满足高性能通信的需求
 @dataclass
 class ScheduledBatch:
     prefills: list[Sequence] = field(default_factory=list)
@@ -16,6 +17,7 @@ class ScheduledBatch:
         return not self.prefills and not self.decodes
 
     def to_wire(self) -> "SchedulerOutput":
+        # 将调度器内部的数据结构转换为适合执行和传输的数据结构
         return SchedulerOutput(
             prefills=[_prefill_schedule(s) for s in self.prefills],
             decodes=[_decode_schedule(s) for s in self.decodes],
@@ -37,7 +39,7 @@ def _decode_schedule(s: Sequence) -> "SeqSchedule":
         block_table=s.block_table,
         num_cached_tokens=s.num_cached_tokens,
         token_ids=[s.last_token],
-        need_sample=False,
+        need_sample=True,
         temperature=temperature,
         top_p=top_p,
         top_k=top_k,
