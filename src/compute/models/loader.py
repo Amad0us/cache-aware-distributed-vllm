@@ -47,7 +47,7 @@ def default_dtype_context(dtype: torch.dtype):
 
 def _load_shard_cpu(path: str) -> list[tuple[str, torch.Tensor]]:
     return list(load_file(path, device="cpu").items())
-
+# example: (("model.layers.0.self_attn.q_proj.weight",torch.Tensor(...)), ...)
 
 def safetensors_weights_iterator(hf_folder: str) -> Iterable[tuple[str, torch.Tensor]]:
     files = sorted(glob.glob(os.path.join(hf_folder, "*.safetensors")))

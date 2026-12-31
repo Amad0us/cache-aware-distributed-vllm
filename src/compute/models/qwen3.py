@@ -101,12 +101,15 @@ class Qwen3DecoderLayer(nn.Module):
         hidden_states = self.self_attn(positions, hidden_states, rotary_emb, attn)
         hidden_states, residual = self.post_attention_layernorm(hidden_states, residual)
         return self.mlp(hidden_states), residual
+        # residual仅在经过LayerNorm层时才会发生变更
 
 
 class Qwen3Model(nn.Module):
     def __init__(self, config: Qwen3Config):
         super().__init__()
         pp = get_pp_group()
+        # 仅会在model层面感知pp的分组，而layer层面则只关心自己处于哪个tp_group
+        # 并依据此获取对应的参数样本
         self.rotary_emb = RotaryEmbedding.from_config(config)
 
         self.start_layer, self.end_layer = get_pp_indices(
@@ -134,7 +137,7 @@ class Qwen3Model(nn.Module):
 
     def forward(
         self,
-        input_ids: torch.Tensor,
+        input_ids: torch.Tensor, # 当为后续pp组时则为None或无效
         positions: torch.Tensor,
         attn: AttnInputs,
         intermediate_tensors: IntermediateTensors | None = None,
@@ -158,6 +161,7 @@ class Qwen3ForCausalLM(nn.Module):
     def __init__(self, config: Qwen3Config):
         super().__init__()
         self.model = Qwen3Model(config)
+        self.tie_word_embeddings = config.tie_word_embeddings
 
         self.lm_head = (
             ParallelLMHead(config.hidden_size, config.vocab_size, bias=False)
@@ -189,11 +193,22 @@ class Qwen3ForCausalLM(nn.Module):
             ("gate_up_proj", "up_proj", 1),
         ]
         params = dict(self.named_parameters())
+        tied_head = params.get("lm_head.weight") if self.tie_word_embeddings else None
         loaded = set()
         skipped = []
 
         for name, w in weights:
+            if name == "model.embed_tokens.weight" and tied_head is not None:
+                # PP 末段可能没有本地 Embedding，直接从原始词表加载当前 TP 分片。
+                # 显式的 lm_head.weight 无论先读还是后读都优先。
+                if "lm_head.weight" not in loaded:
+                    get_weight_loader(tied_head)(tied_head, w)
+                    loaded.add("lm_head.weight")
+                if name not in params:
+                    continue
+
             layer_idx = _parse_layer_idx(name)
+            # "0.self_attn.q_proj.weight" -> (0, self_attn.q_proj.weight...)(split)
             if layer_idx is not None:
                 if not (self.model.start_layer <= layer_idx < self.model.end_layer):
                     continue
@@ -201,7 +216,7 @@ class Qwen3ForCausalLM(nn.Module):
                 name = name.replace(
                     f"model.layers.{layer_idx}.",
                     f"model.layers.{layer_idx - self.model.start_layer}.",
-                    1,
+                    1, # 只换一次，只要相对层数
                 )
 
             for param_name, weight_name, shard_id in stacked:
@@ -224,11 +239,11 @@ class Qwen3ForCausalLM(nn.Module):
                     skipped.append(name)
 
         unloaded = set(params) - loaded
-        if "lm_head.weight" in unloaded and "model.embed_tokens.weight" in loaded:
-            embed = params["model.embed_tokens.weight"].data
-            params["lm_head.weight"].data.copy_(embed[1:])
-            loaded.add("lm_head.weight")
-            unloaded.discard("lm_head.weight")
+        if "lm_head.weight" in unloaded:
+            expected = "lm_head.weight"
+            if self.tie_word_embeddings:
+                expected += " or model.embed_tokens.weight"
+            raise RuntimeError(f"Cannot initialize LM head: checkpoint is missing {expected}")
 
         if unloaded:
             print(f"[WARN] {len(unloaded)} params NOT loaded: {sorted(unloaded)[:10]}...")

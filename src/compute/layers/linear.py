@@ -14,11 +14,12 @@ from ...distributed import (
 
 
 def _shard(weight: torch.Tensor, dim: int) -> torch.Tensor:
-    tp = get_tp_group()
+    tp = get_tp_group() # 拿到tp对象
 
-    size = weight.shape[dim] // tp.size
-
-    offset = size * tp.group_rank
+    size = weight.shape[dim] // tp.size # tp.size即有多少个tp组
+    # 计算出该tp组内所需的行数or列数
+    offset = size * tp.group_rank 
+    # 当前tp组在被切分的tensor上的起始偏移行数or列数
 
     return weight.narrow(dim, offset, size)
 
@@ -35,25 +36,28 @@ class ColumnParallelLinear(nn.Module):
         self.output_size_per_partition = divide(out_size, get_tp_group().size)
 
         self.weight = nn.Parameter(torch.empty(self.output_size_per_partition, in_size))
+        # nn.module的行列是转置后的
 
         if bias:
             self.bias = nn.Parameter(torch.empty(self.output_size_per_partition))
+            # 转置量的宽度与out_size相同
             setattr(self.bias, "weight_loader", self.weight_loader)
         else:
             self.register_parameter("bias", None)
-
+        # 相当于self.weight.weight_loader = self.weight_loader
         setattr(self.weight, "weight_loader", self.weight_loader)
 
     def weight_loader(
         self, param: nn.Parameter, loaded_weight: torch.Tensor, shard_id: int = 0
     ) -> None:
-        param.data.copy_(_shard(loaded_weight, dim=0))
+        param.data.copy_(_shard(loaded_weight, dim=0)) # 细节dim=0对应列并行，bias也沿这个标准切分
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         out = torch.nn.functional.linear(x, self.weight, self.bias)
 
         if self.gather_output:
-            return tensor_model_parallel_all_gather(out, dim=-1)
+            return tensor_model_parallel_all_gather(out, dim=-1) 
+        # 仅在nn.module的tensor种是转置存储的，在后续计算出来之后的out，列仍然对应dim=1（-1）
         return out
 
 
@@ -96,7 +100,8 @@ class RowParallelLinear(nn.Module):
         out = tensor_model_parallel_all_reduce(out)
 
         if self.bias is not None:
-            out = out + self.bias
+            out = out + self.bias 
+            # +bias放在了矩阵乘法和all_reduce之后，其本质就是为了其bias不被多余地加tp.size次
         return out
 
 
@@ -118,14 +123,13 @@ class QKVParallelLinear(nn.Module):
         self.num_kv_heads_total = total_num_kv_heads
 
         self.num_heads = divide(total_num_heads, tp_size)
-
+        # 得到每个tp_rank分到的Q_head数
         if tp_size > total_num_kv_heads:
             self.num_kv_heads = 1
-
             self.num_kv_head_replicas = divide(tp_size, total_num_kv_heads)
         else:
             self.num_kv_heads = divide(total_num_kv_heads, tp_size)
-            self.num_kv_head_replicas = 1
+            self.num_kv_head_replicas = 1 # 无需复制kv_head
         self.q_size = self.num_heads * head_size
         self.kv_size = self.num_kv_heads * head_size
 
@@ -153,6 +157,7 @@ class QKVParallelLinear(nn.Module):
         else:
             start = tp_rank * self.kv_size
         return begin, loaded_weight[start : start + self.kv_size]
+        # begin表示本地融合权重的起始位置，shard表示从完整原始权重中取出的当前gpu对应的部分
 
     def weight_loader(
         self, param: nn.Parameter, loaded_weight: torch.Tensor, shard_id: str
@@ -202,6 +207,7 @@ class MergedColumnParallelLinear(nn.Module):
         shard_offset = sum(self.output_sizes_per_partition[:shard_id])
         shard_size = self.output_sizes_per_partition[shard_id]
         param.data[shard_offset : shard_offset + shard_size].copy_(_shard(loaded_weight, dim=0))
+        # 这里的loaded_weight是gate_proj or up_proj其中之一
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return torch.nn.functional.linear(x, self.weight, self.bias)

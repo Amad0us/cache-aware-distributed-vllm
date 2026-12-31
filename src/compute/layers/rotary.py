@@ -21,10 +21,15 @@ class RotaryEmbedding(nn.Module):
         )
 
     def _apply(self, fn, recurse=True):
-        cache = self.cos_sin_cache
+        # fn:对tensor执行的转换函数，如精度转换、设备转换
+        # recurse:是否递归处理所有子模块
+        cache = self.cos_sin_cache # 保存对原始cpu上数据的引用，没有复制tensor
         super()._apply(fn, recurse)
-        self.cos_sin_cache = cache.to(device=self.cos_sin_cache.device)
+        self.cos_sin_cache = cache.to(device=self.cos_sin_cache.device) # 使gpu上的buffer精度无损
+        # 这样做是为了使得model.to之后，对应的cos_sin_cache其精度不随着model的其他参数的精度缩减而缩减
+        # 为了保证其在后续应用于位置编码时不发生精度损失，仍维持在fp32
         return self
+    # model.to()时，PyTorch 内部会递归调用各个子模块的 _apply() 方法
 
     @classmethod
     def from_config(cls, config):

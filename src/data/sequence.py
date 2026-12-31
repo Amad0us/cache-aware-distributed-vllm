@@ -16,7 +16,7 @@ class SequenceStatus(Enum):
     FINISHED = auto()
 
 
-def slots_for_range(block_table: list[int], start: int, end: int, block_size: int) -> list[int]:
+def slots_for_range(block_table: list[int], start: int, end: int, block_size: int) -> list[int]: # 将tokens的逻辑位置转化为物理位置slots
     n = end - start
     if n == 0:
         return []
@@ -43,6 +43,7 @@ class Sequence:
     seq_id: int = 0
     status: SequenceStatus = SequenceStatus.WAITING
     block_table: list[int] = field(default_factory=list)
+    # 让每个sequence实例拥有独立的空列表
     num_cached_tokens: int = 0
     num_scheduled_tokens: int = 0
 

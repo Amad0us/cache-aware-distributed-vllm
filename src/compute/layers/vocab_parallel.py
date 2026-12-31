@@ -33,7 +33,7 @@ def _load_weight(
         param.data[row_offset : row_offset + seg_len].copy_(loaded_weight[start : start + seg_len])
 
     if seg_len < per_partition:
-        param.data[row_offset + seg_len : row_offset + per_partition].zero_()
+        param.data[row_offset + seg_len : row_offset + per_partition].zero_() # 被填充部分置零
 
 
 class VocabParallelEmbedding(nn.Module):
@@ -48,7 +48,7 @@ class VocabParallelEmbedding(nn.Module):
         self.vocab_start_index, self.vocab_end_index = self._vocab_range(padded // tp.size, tp)
 
         self.weight = nn.Parameter(torch.zeros(padded // tp.size + 1, embedding_dim))
-
+        # 留一个哨兵位用于应对token_id失配的情况
         setattr(self.weight, "weight_loader", self.weight_loader)
 
     def _vocab_range(self, per_partition: int, tp) -> tuple[int, int]:
@@ -69,10 +69,10 @@ class VocabParallelEmbedding(nn.Module):
 
         local_idx = x - self.vocab_start_index + 1
 
-        local_idx.masked_fill_(mask, 0)
+        local_idx.masked_fill_(mask, 0) # 利用掩码，使得后续直接fetch哨兵位
 
         out = torch.nn.functional.embedding(local_idx, self.weight)
-        return tensor_model_parallel_all_reduce(out)
+        return tensor_model_parallel_all_reduce(out) # 直接相加，将多个子词表对某一token的贡献规约
 
 
 class ParallelLMHead(nn.Module):
@@ -93,7 +93,7 @@ class ParallelLMHead(nn.Module):
             self.bias = nn.Parameter(torch.empty(self.output_size_per_partition))
         else:
             self.register_parameter("bias", None)
-
+        # LM_Head处不使用哨兵位
         setattr(self.weight, "weight_loader", self.weight_loader)
 
     def weight_loader(
@@ -104,7 +104,7 @@ class ParallelLMHead(nn.Module):
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
         logits = torch.nn.functional.linear(hidden_states, self.weight, self.bias)
         logits = tensor_model_parallel_all_gather(logits, dim=-1)
-        return logits[..., : self.vocab_size]
+        return logits[..., : self.vocab_size] # 舍弃被填充的部分
 
     def argmax(self, hidden_states: torch.Tensor) -> torch.Tensor:
         tp = get_tp_group()
@@ -114,9 +114,10 @@ class ParallelLMHead(nn.Module):
 
         pad_start = max(0, self.vocab_size - self.vocab_start_index)
         if pad_start < per:
-            local_logits[..., pad_start:] = float("-inf")
+            local_logits[..., pad_start:] = float("-inf") 
+            # 若要为被填充的部分，则多余部分通通改为负无穷
 
-        vals, idx = local_logits.max(dim=-1)
+        vals, idx = local_logits.max(dim=-1) # vals为每一行的最大值，idx为其所对应的索引
 
         idx = idx + per * tp.group_rank
 
@@ -124,6 +125,8 @@ class ParallelLMHead(nn.Module):
         idx = tensor_model_parallel_all_gather(idx, dim=-1)
 
         bs = hidden_states.shape[0]
+        # 原本为[seq1, seq2, seq1, seq2]
+        # 转化为[seq1_gpu1, seq1_gpu2], [seq2_gpu1, seq2_gpu2]
         vals = vals.reshape(tp.size, bs).t()
         idx = idx.reshape(tp.size, bs).t()
 
